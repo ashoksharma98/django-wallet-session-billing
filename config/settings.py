@@ -127,5 +127,6 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
+    "EXCEPTION_HANDLER": "common.exceptions.handler",
     "COERCE_DECIMAL_TO_STRING": True,  # money leaves the API as "50.00", never a float
 }

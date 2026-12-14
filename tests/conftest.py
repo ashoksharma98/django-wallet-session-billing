@@ -1,4 +1,5 @@
 from decimal import Decimal
+from itertools import count
 
 import pytest
 
@@ -16,7 +17,10 @@ def fast_password_hashing(settings):
 def make_user(db):
     """Create a USER account with a wallet holding `balance`."""
 
-    def _make(username: str = "seeker", balance: str = "0.00") -> User:
+    numbers = count(1)
+
+    def _make(username: str | None = None, balance: str = "0.00") -> User:
+        username = username or f"seeker{next(numbers)}"
         user = User.objects.create_user(username=username, password="pass", role=User.Role.USER)
         Wallet.objects.create(user=user, balance=Decimal(balance))
         return user
