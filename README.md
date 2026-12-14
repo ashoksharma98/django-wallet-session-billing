@@ -81,7 +81,7 @@ uv run pytest tests/test_required_scenarios.py # only the six required scenarios
 uv run ruff check . && uv run ruff format --check .   # lint and format check
 ```
 
-The suite has **167 tests** and runs in under 10 seconds. Time is controlled with [time-machine](https://github.com/adamchainz/time-machine), so no test sleeps. "Five minutes later" is a single `clock.shift(...)`.
+The suite has **169 tests** and runs in under 20 seconds. Two of them are concurrency tests that need PostgreSQL; they're skipped automatically on SQLite. Time is controlled with [time-machine](https://github.com/adamchainz/time-machine), so no test sleeps. "Five minutes later" is a single `clock.shift(...)`.
 
 ### The six required scenarios
 
@@ -107,6 +107,7 @@ The suite has **167 tests** and runs in under 10 seconds. Time is controlled wit
 | `test_accounts_wallet_payments.py` | Signup is atomic, a debit can't overdraw, the balance always equals the ledger total, and callback idempotency |
 | `test_api.py` | Auth (401), role gates (403), visibility (404), the callback signature, `is_busy`, rate changes, and the error format |
 | `test_permissions.py` | The `IsUser` and `IsProvider` permission classes |
+| `test_concurrency.py` | **PostgreSQL only.** 8 threads, released at the same moment, send the same callback or bill the same session. The wallet is credited once and each minute charged once. With the row locks removed, these tests fail |
 
 **CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs ruff and the full suite against a real PostgreSQL 16 service on every push.
 
@@ -405,7 +406,7 @@ Every foreign key from a financial record uses `on_delete=PROTECT`, so money his
 ### Concurrency
 - **Row locks (`SELECT … FOR UPDATE`) in a fixed order:** session first, wallet last; or recharge, then wallet. Because the wallet is always locked last, two operations can never deadlock waiting on each other.
 - **Two simultaneous "start" requests** lock different rows, so partial unique constraints catch the race. The resulting error is returned as the same clear 400 (`active_session_exists` / `provider_busy`).
-- **PostgreSQL is the target database.** SQLite ignores `SELECT … FOR UPDATE`, so the locking is only fully exercised on PostgreSQL (Docker, and CI).
+- **PostgreSQL is the target database.** SQLite ignores `SELECT … FOR UPDATE`, so the locking is only fully exercised on PostgreSQL (Docker, and CI). `test_concurrency.py` proves it: without the locks, simultaneous requests fail; with them, they run one after another and charge or credit exactly once.
 
 ### Architecture
 - **Thin views, service functions, models with constraints.** Views validate input and call exactly one service function. Services hold the business rules, transactions and locks. Models hold data and database constraints, with no logic in `save()` and no signals.
