@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${DB_NAME:-billing}
+      POSTGRES_USER: ${DB_USER:-billing}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-billing}
+    ports:
+      - "5432:5432"   # also lets a host-run app or tests use this database
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  web:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DEBUG: ${DEBUG:-1}
+      SECRET_KEY: ${SECRET_KEY:-docker-dev-only-secret}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      RECHARGE_WEBHOOK_SECRET: ${RECHARGE_WEBHOOK_SECRET:-docker-dev-webhook-secret}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-billing}
+      DB_USER: ${DB_USER:-billing}
+      DB_PASSWORD: ${DB_PASSWORD:-billing}
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app   # live code reload in development
+
+volumes:
+  pgdata:
