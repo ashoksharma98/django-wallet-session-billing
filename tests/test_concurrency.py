@@ -13,6 +13,8 @@ import pytest
 from django.db import connection
 from django.db.models import Sum
 
+from accounts.services import register_user
+from common.exceptions import ActiveSessionExists, ProviderBusy, ValidationFailed
 from consultations import services
 from payments.services import initiate_recharge, process_callback
 from wallet.models import WalletTransaction
@@ -83,3 +85,52 @@ def test_simultaneous_bills_charge_each_minute_once(make_user, make_provider, cl
     user.wallet.refresh_from_db()
     assert user.wallet.balance == Decimal("350.00")
     assert user.wallet.balance == Decimal("500.00") - debits.aggregate(s=Sum("amount"))["s"]
+
+
+def accepted(user, provider):
+    session = services.create_session(user=user, provider_id=provider.pk)
+    services.accept_session(session_id=session.pk, actor=provider.user)
+    return session
+
+
+def test_user_starting_two_sessions_at_once_gets_one(make_user, make_provider):
+    user = make_user(balance="1000.00")
+    sessions = [accepted(user, make_provider(f"astro{i}")) for i in range(2)]
+    pending = iter(sessions)
+    lock = threading.Lock()
+
+    def start_next():
+        with lock:
+            session = next(pending)
+        return services.start_session(session_id=session.pk, actor=user)
+
+    results, errors = run_concurrently(start_next, count=2)
+
+    assert len(results) == 1
+    assert [type(e) for e in errors] == [ActiveSessionExists]
+
+
+def test_two_users_starting_with_the_same_provider_at_once_get_one(make_user, make_provider):
+    provider = make_provider()
+    sessions = [accepted(make_user(balance="1000.00"), provider) for _ in range(2)]
+    pending = iter(sessions)
+    lock = threading.Lock()
+
+    def start_next():
+        with lock:
+            session = next(pending)
+        return services.start_session(session_id=session.pk, actor=session.user)
+
+    results, errors = run_concurrently(start_next, count=2)
+
+    assert len(results) == 1
+    assert [type(e) for e in errors] == [ProviderBusy]
+
+
+def test_simultaneous_signups_with_the_same_username_create_one_account(db):
+    results, errors = run_concurrently(
+        lambda: register_user(username="dup", password="s3cret-pass-123", role="USER")
+    )
+
+    assert len(results) == 1
+    assert {type(e) for e in errors} == {ValidationFailed}

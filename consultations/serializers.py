@@ -65,9 +65,12 @@ class SessionSerializer(serializers.ModelSerializer):
         return balance >= session.rate_per_minute
 
 
+DB_ID = {"min_value": 1, "max_value": 2**63 - 1}  # a BigAutoField's range
+
+
 class CreateSessionSerializer(serializers.Serializer):
-    provider_id = serializers.IntegerField(required=False, allow_null=True)
+    provider_id = serializers.IntegerField(required=False, allow_null=True, **DB_ID)
 
 
 class AssignSerializer(serializers.Serializer):
-    provider_id = serializers.IntegerField()
+    provider_id = serializers.IntegerField(**DB_ID)

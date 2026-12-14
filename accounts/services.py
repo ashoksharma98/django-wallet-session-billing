@@ -1,12 +1,14 @@
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from rest_framework.authtoken.models import Token
 
 from common.exceptions import ValidationFailed
 from wallet.models import Wallet
 
 from .models import ProviderProfile, User
+
+MAX_RATE_PER_MINUTE = Decimal("10000.00")
 
 
 @transaction.atomic
@@ -27,7 +29,13 @@ def register_user(
     else:
         raise ValidationFailed(f"Unknown role '{role}'.")
 
-    user = User.objects.create_user(username=username, password=password, role=role)
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(username=username, password=password, role=role)
+    except IntegrityError:
+        # Two signups with the same name at once: the serializer's uniqueness
+        # check can't see the other insert; the unique index catches it.
+        raise ValidationFailed("A user with that username already exists.") from None
     if role == User.Role.PROVIDER:
         ProviderProfile.objects.create(user=user, rate_per_minute=rate_per_minute)
     else:
@@ -45,5 +53,7 @@ def update_provider_rate(*, profile: ProviderProfile, rate_per_minute: Decimal) 
 
 
 def _validate_rate(rate: Decimal) -> None:
-    if rate <= 0:
-        raise ValidationFailed("rate_per_minute must be greater than 0.")
+    if not 0 < rate <= MAX_RATE_PER_MINUTE:
+        raise ValidationFailed(
+            f"rate_per_minute must be greater than 0 and at most {MAX_RATE_PER_MINUTE}."
+        )

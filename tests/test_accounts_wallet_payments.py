@@ -136,3 +136,29 @@ def test_signature_accepts_exact_body_and_rejects_anything_else():
     assert not signing.is_valid(body + b" ", signature)  # body changed
     assert not signing.is_valid(body, "0" * 64)  # wrong signature
     assert not signing.is_valid(body, None)  # missing
+
+
+# --- Limits and races (regressions found in QA) ------------------------------------------
+
+
+def test_credit_that_would_overflow_the_wallet_is_refused_cleanly(make_user):
+    from common.exceptions import WalletLimitExceeded
+    from wallet.models import Wallet
+    from wallet.services import MAX_BALANCE
+
+    user = make_user()
+    Wallet.objects.filter(user=user).update(balance=MAX_BALANCE - Decimal("50.00"))
+    recharge = initiate_recharge(wallet=user.wallet, amount=Decimal("100.00"))
+
+    with pytest.raises(WalletLimitExceeded):
+        process_callback(reference=str(recharge.reference), status="success")
+
+    recharge.refresh_from_db()
+    assert recharge.status == RechargeTransaction.Status.PENDING  # rolled back, retry-safe
+    assert balance(user) == MAX_BALANCE - Decimal("50.00")
+
+
+def test_register_with_a_taken_username_is_a_validation_error_not_a_crash(make_user):
+    make_user("taken")
+    with pytest.raises(ValidationFailed):
+        register_user(username="taken", password="pw-123456", role="USER")

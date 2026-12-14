@@ -28,7 +28,7 @@ The focus areas are the session **state machine**, **wallet integrity**, **per-m
 
 ## 1. Quick start (Docker)
 
-You only need Docker. This starts PostgreSQL 16 and the API, applies migrations, and serves on <http://localhost:8000/api/v1/>.
+You only need Docker. This starts PostgreSQL 16 and the API, applies migrations, and serves on <http://localhost:8000/api/v1/>. A third container, `billing`, runs `bill_active_sessions` every 10 seconds, so a session whose balance runs out is ended by the system even if no client calls `/bill/`.
 
 ```bash
 docker compose up --build
@@ -71,6 +71,8 @@ docker compose up -d db         # PostgreSQL on localhost:5432
 uv run python manage.py migrate
 ```
 
+If PostgreSQL is already installed and listening on port 5432 on your machine, `localhost:5432` reaches that server instead of the container, and you'll see a misleading `password authentication failed` error. Stop the local server, or map the container to another port and set `DB_PORT` to match.
+
 ---
 
 ## 3. Running the tests
@@ -81,7 +83,7 @@ uv run pytest tests/test_required_scenarios.py # only the six required scenarios
 uv run ruff check . && uv run ruff format --check .   # lint and format check
 ```
 
-The suite has **169 tests** and runs in under 20 seconds. Two of them are concurrency tests that need PostgreSQL; they're skipped automatically on SQLite. Time is controlled with [time-machine](https://github.com/adamchainz/time-machine), so no test sleeps. "Five minutes later" is a single `clock.shift(...)`.
+The suite has **186 tests** and runs in about 25 seconds. Five of them are concurrency tests that need PostgreSQL; they're skipped automatically on SQLite (181 pass, 5 skipped). Time is controlled with [time-machine](https://github.com/adamchainz/time-machine), so no test sleeps. "Five minutes later" is a single `clock.shift(...)`.
 
 ### The six required scenarios
 
@@ -107,7 +109,7 @@ The suite has **169 tests** and runs in under 20 seconds. Two of them are concur
 | `test_accounts_wallet_payments.py` | Signup is atomic, a debit can't overdraw, the balance always equals the ledger total, and callback idempotency |
 | `test_api.py` | Auth (401), role gates (403), visibility (404), the callback signature, `is_busy`, rate changes, and the error format |
 | `test_permissions.py` | The `IsUser` and `IsProvider` permission classes |
-| `test_concurrency.py` | **PostgreSQL only.** 8 threads, released at the same moment, send the same callback or bill the same session. The wallet is credited once and each minute charged once. With the row locks removed, these tests fail |
+| `test_concurrency.py` | **PostgreSQL only.** 8 threads, released at the same moment, send the same callback or bill the same session. The wallet is credited once and each minute charged once. Racing starts (same user, or two users with one provider) let exactly one through, and racing signups with one username create one account. With the row locks removed, the callback and billing tests fail |
 
 **CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs ruff and the full suite against a real PostgreSQL 16 service on every push.
 
@@ -173,7 +175,7 @@ curl -s -X POST $API/sessions/$SESSION/bill/ -H "Authorization: Token $USER_TOKE
 curl -s -X POST $API/sessions/$SESSION/end/ -H "Authorization: Token $USER_TOKEN"
 ```
 
-Billing can also be run for every active session at once, which is how a cron job or scheduler would drive it:
+Billing can also be run for every active session at once, which is how a cron job or scheduler would drive it. The Docker `billing` service already does this every 10 seconds; to run it once by hand:
 
 ```bash
 docker compose run --rm web python manage.py bill_active_sessions
@@ -190,6 +192,7 @@ Every path is under `/api/v1/`. Requests and responses are JSON. Authentication 
 - **Money** is a decimal string with 2 places (`"50.00"`), never a float.
 - **Timestamps** are ISO-8601 in UTC. **Only the server's clock is used**: no endpoint accepts a timestamp, price or amount to charge.
 - **Lists** are paginated: `?page=N` returns `{count, next, previous, results}`.
+- **Limits:** a recharge is at most 100000.00, a provider rate at most 10000.00 per minute, and a wallet balance at most 9999999999.99.
 - **Errors** always have the same shape:
 
 ```json
@@ -198,15 +201,20 @@ Every path is under `/api/v1/`. Requests and responses are JSON. Authentication 
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `validation_error` | Invalid input (includes `details` per field) |
+| 400 | `validation_error` | Invalid input. The only error that includes `details` (per field) |
+| 400 | `parse_error` | The body isn't valid JSON |
 | 400 | `invalid_transition` | The action isn't allowed in the session's current state |
 | 400 | `insufficient_balance` | Starting with less than 5× the per-minute rate |
 | 400 | `active_session_exists` | The user already has a session in progress |
 | 400 | `provider_busy` | The provider is in another session |
+| 400 | `wallet_limit_exceeded` | A credit would take the balance above 9999999999.99 |
 | 401 | `not_authenticated` | Missing or invalid token |
 | 403 | `not_allowed` | Wrong role, or the wrong party for this action |
 | 403 | `invalid_signature` | Recharge callback with a missing or wrong signature |
-| 404 | `not_found` | Doesn't exist, **or isn't visible to the caller** |
+| 404 | `not_found` | Doesn't exist, **or isn't visible to the caller**. Unknown URLs (including a missing trailing slash) also get this JSON 404 |
+| 405 | `method_not_allowed` | Wrong HTTP method for the endpoint |
+| 415 | `unsupported_media_type` | Body isn't `application/json` |
+| 500 | `server_error` | Unexpected failure (no internals are exposed) |
 
 ### Endpoints
 
@@ -433,7 +441,7 @@ Where the assignment was open to interpretation, these are the readings taken:
 
 ## 11. Known limitations and future work
 
-- **Billing depends on being called.** Background workers are out of scope, so billing runs when the endpoint or management command is called. In production, a scheduler would call `bill_session()` at each minute boundary, and the chat or call server would end the call at `paid_until` itself.
+- **Billing is driven by a polling loop.** In Docker, the `billing` service calls the management command every 10 seconds; elsewhere, billing runs when the endpoint or command is called. In production, a real scheduler (Celery beat, cron) would call `bill_session()` at each minute boundary, and the chat or call server would end the call at `paid_until` itself.
 - **Partial minute on provider end.** Because billing rounds up, a provider who ends at 1:01 still earns minute 2. A production system could refund the unused part of the minute when the provider ends the session.
 - **Timeouts** (a provider never accepts, a user never starts) need a scheduler and aren't implemented.
 - **Auth tokens don't expire** (DRF's built-in tokens). Production would add expiry or switch to JWT.

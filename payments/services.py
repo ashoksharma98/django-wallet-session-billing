@@ -10,6 +10,8 @@ from wallet.models import Wallet
 
 from .models import RechargeTransaction
 
+MAX_RECHARGE_AMOUNT = Decimal("100000.00")
+
 
 @dataclass(frozen=True)
 class CallbackResult:
@@ -19,8 +21,8 @@ class CallbackResult:
 
 def initiate_recharge(*, wallet: Wallet, amount: Decimal) -> RechargeTransaction:
     """Taking the wallet (not the user) means only wallet owners, i.e. USERs, can recharge."""
-    if amount <= 0:
-        raise ValidationFailed("amount must be greater than 0.")
+    if not 0 < amount <= MAX_RECHARGE_AMOUNT:
+        raise ValidationFailed(f"amount must be greater than 0 and at most {MAX_RECHARGE_AMOUNT}.")
     return RechargeTransaction.objects.create(user_id=wallet.user_id, amount=amount)
 
 

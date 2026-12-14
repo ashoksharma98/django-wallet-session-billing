@@ -1,3 +1,18 @@
+x-app: &app
+  build: .
+  environment:
+    DEBUG: ${DEBUG:-1}
+    SECRET_KEY: ${SECRET_KEY:-docker-dev-only-secret}
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+    RECHARGE_WEBHOOK_SECRET: ${RECHARGE_WEBHOOK_SECRET:-docker-dev-webhook-secret}
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_NAME: ${DB_NAME:-billing}
+    DB_USER: ${DB_USER:-billing}
+    DB_PASSWORD: ${DB_PASSWORD:-billing}
+  volumes:
+    - .:/app   # live code reload in development
+
 services:
   db:
     image: postgres:16
@@ -16,24 +31,23 @@ services:
       retries: 15
 
   web:
-    build: .
+    <<: *app
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      DEBUG: ${DEBUG:-1}
-      SECRET_KEY: ${SECRET_KEY:-docker-dev-only-secret}
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
-      RECHARGE_WEBHOOK_SECRET: ${RECHARGE_WEBHOOK_SECRET:-docker-dev-webhook-secret}
-      DB_HOST: db
-      DB_PORT: "5432"
-      DB_NAME: ${DB_NAME:-billing}
-      DB_USER: ${DB_USER:-billing}
-      DB_PASSWORD: ${DB_PASSWORD:-billing}
     ports:
       - "8000:8000"
-    volumes:
-      - .:/app   # live code reload in development
+
+  # Periodic billing: bills every in-progress session every 10 seconds, so a
+  # session whose wallet runs out ends on its own. A stand-in for a real
+  # scheduler (cron, Celery beat); it only calls the existing management command.
+  billing:
+    <<: *app
+    depends_on:
+      web:
+        condition: service_started
+    command: >
+      sh -c "while true; do python manage.py bill_active_sessions || true; sleep 10; done"
 
 volumes:
   pgdata:

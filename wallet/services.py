@@ -10,9 +10,12 @@ from decimal import Decimal
 
 from django.db import transaction
 
-from common.exceptions import InsufficientBalance
+from common.exceptions import InsufficientBalance, WalletLimitExceeded
 
 from .models import Wallet, WalletTransaction
+
+# The largest value Wallet.balance (DecimalField(12, 2)) can store.
+MAX_BALANCE = Decimal("9999999999.99")
 
 
 def _require_positive(amount: Decimal) -> None:
@@ -24,6 +27,10 @@ def _require_positive(amount: Decimal) -> None:
 def credit(*, user_id: int, amount: Decimal, recharge) -> WalletTransaction:
     _require_positive(amount)
     wallet = Wallet.objects.select_for_update().get(user_id=user_id)
+    if wallet.balance + amount > MAX_BALANCE:
+        raise WalletLimitExceeded(
+            f"Crediting {amount} would exceed the wallet limit of {MAX_BALANCE}."
+        )
     wallet.balance += amount
     wallet.save(update_fields=["balance", "updated_at"])
     return WalletTransaction.objects.create(

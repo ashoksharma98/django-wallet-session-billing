@@ -5,8 +5,14 @@ from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
 
 from .models import ProviderProfile, User
+from .services import MAX_RATE_PER_MINUTE
 
-RATE = {"max_digits": 12, "decimal_places": 2, "min_value": Decimal("0.01")}
+RATE = {
+    "max_digits": 12,
+    "decimal_places": 2,
+    "min_value": Decimal("0.01"),
+    "max_value": MAX_RATE_PER_MINUTE,
+}
 
 
 class RegisterSerializer(serializers.Serializer):

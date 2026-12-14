@@ -5,7 +5,7 @@ turns every error into the same response shape:
     {"error": {"code": "...", "message": "...", "details": {...}?}}
 """
 
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from rest_framework import exceptions as drf
 from rest_framework.response import Response
 from rest_framework.views import exception_handler as drf_exception_handler
@@ -30,6 +30,10 @@ class InvalidTransition(DomainError):
 
 class InsufficientBalance(DomainError):
     code = "insufficient_balance"
+
+
+class WalletLimitExceeded(DomainError):
+    code = "wallet_limit_exceeded"
 
 
 class ActiveSessionExists(DomainError):
@@ -86,3 +90,15 @@ def handler(exc, context):
 
     detail = response.data.get("detail", "") if isinstance(response.data, dict) else ""
     return _error(response.status_code, code, str(detail))
+
+
+def not_found_view(request, *args, **kwargs) -> JsonResponse:
+    """Catch-all for URLs that match no route, so even those get the JSON error shape."""
+    body = {"code": "not_found", "message": f"No endpoint at {request.path}."}
+    return JsonResponse({"error": body}, status=404)
+
+
+def server_error_view(request) -> JsonResponse:
+    """Django's handler500, used when DEBUG is off."""
+    body = {"code": "server_error", "message": "Internal server error."}
+    return JsonResponse({"error": body}, status=500)

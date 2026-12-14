@@ -7,8 +7,11 @@ re-encoding parsed JSON could change the bytes and break verification.
 
 import hashlib
 import hmac
+import re
 
 from django.conf import settings
+
+_HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def sign(body: bytes) -> str:
@@ -17,6 +20,8 @@ def sign(body: bytes) -> str:
 
 
 def is_valid(body: bytes, signature: str | None) -> bool:
-    if not signature:
+    # Anything that isn't a lowercase hex SHA-256 digest is rejected up front, so
+    # arbitrary header values (e.g. non-ASCII) never reach compare_digest.
+    if not signature or not _HEX_SHA256.fullmatch(signature):
         return False
-    return hmac.compare_digest(sign(body), signature)  # constant time
+    return hmac.compare_digest(sign(body).encode(), signature.encode())  # constant time

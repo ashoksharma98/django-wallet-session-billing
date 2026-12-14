@@ -66,6 +66,8 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "config.urls"
+# A missing trailing slash is a JSON 404, never a redirect (which would drop a POST body).
+APPEND_SLASH = False
 WSGI_APPLICATION = "config.wsgi.application"
 
 AUTH_USER_MODEL = "accounts.User"  # must be set before the first migration

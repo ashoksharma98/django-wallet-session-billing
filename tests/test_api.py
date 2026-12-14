@@ -285,3 +285,59 @@ def test_billing_a_finished_session_is_an_invalid_transition(api, user, provider
     response = user.post(f"/api/v1/sessions/{session_id}/bill/")
     assert response.status_code == 400
     assert error_code(response) == "invalid_transition"
+
+
+# --- Robustness (regressions found in QA) ----------------------------------------------
+
+
+def test_non_ascii_signature_is_rejected_not_a_server_error(api, user):
+    reference = user.post("/api/v1/recharges/", {"amount": "10.00"}, format="json").json()[
+        "reference"
+    ]
+    response = api.callback(reference, signature="ééé")
+    assert response.status_code == 403
+    assert error_code(response) == "invalid_signature"
+
+
+@pytest.mark.parametrize("amount", ["100000.01", "9999999999.99"])
+def test_recharge_above_the_per_transaction_limit_is_rejected(user, amount):
+    response = user.post("/api/v1/recharges/", {"amount": amount}, format="json")
+    assert response.status_code == 400
+    assert error_code(response) == "validation_error"
+
+
+def test_rate_above_the_limit_is_rejected(api, provider):
+    response = provider.patch(
+        "/api/v1/providers/me/", {"rate_per_minute": "10000.01"}, format="json"
+    )
+    assert response.status_code == 400
+    body = {
+        "username": "p2",
+        "password": "s3cret-pass-123",
+        "role": "PROVIDER",
+        "rate_per_minute": "99999.00",
+    }
+    assert api.client.post("/api/v1/auth/register/", body, format="json").status_code == 400
+
+
+@pytest.mark.parametrize("provider_id", [0, -1, 2**63, 10**20])
+def test_out_of_range_provider_id_is_a_validation_error(user, provider_id):
+    response = user.post("/api/v1/sessions/", {"provider_id": provider_id}, format="json")
+    assert response.status_code == 400
+    assert error_code(response) == "validation_error"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("post", "/api/v1/sessions"),  # missing trailing slash
+        ("get", "/api/v1/sessions/abc/"),
+        ("get", "/api/v1/nope/"),
+        ("get", "/"),
+    ],
+)
+def test_unknown_urls_get_a_json_404(user, method, path):
+    response = getattr(user, method)(path, {}, format="json")
+    assert response.status_code == 404
+    assert response["Content-Type"] == "application/json"
+    assert error_code(response) == "not_found"
