@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -17,18 +17,12 @@ from common.exceptions import (
 from consultations import services
 from consultations.models import ConsultationSession
 from payments.services import initiate_recharge, process_callback
+from tests.conftest import T0
 from wallet.models import WalletTransaction
 
 pytestmark = pytest.mark.django_db
 
 Status = ConsultationSession.Status
-T0 = datetime(2026, 12, 14, 10, 0, 0, tzinfo=UTC)
-
-
-@pytest.fixture
-def clock(time_machine):
-    time_machine.move_to(T0, tick=False)
-    return time_machine
 
 
 @pytest.fixture
